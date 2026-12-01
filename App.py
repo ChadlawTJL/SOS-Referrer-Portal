@@ -56,7 +56,6 @@ def write_audit_log(user_id, action, sos_matter_id=None, details=None):
 
 
 #Login page 
-
 @app.route("/login", methods=["GET", "POST"])
 def login():
 # If the user submits the login form

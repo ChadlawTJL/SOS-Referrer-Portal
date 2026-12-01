@@ -6,4 +6,4 @@ password_hash = generate_password_hash(
     method="scrypt"
 )
 
-print(password_hash)
+print(f"The Hashed password is: {password_hash}")
