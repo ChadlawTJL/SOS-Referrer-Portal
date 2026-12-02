@@ -458,7 +458,7 @@ def users():
             user_id,
             email,
             is_admin,
-            organisation_name
+            organisation_id
         FROM users
         ORDER BY email;
     """)
