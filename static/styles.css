@@ -662,6 +662,7 @@ view-matter-page {
 
 .matter-header__details {
     min-width: 0;
+    color: red;
 }
 
 .matter-header__label {
