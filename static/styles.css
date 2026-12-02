@@ -682,8 +682,8 @@ view-matter-page {
 
 .matter-header__client {
     margin: 8px 0 0;
-    color: #6b7280;
-    font-size: 17px;
+    color: white;
+    font-size: 25px;
 }
 
 .matter-status {
