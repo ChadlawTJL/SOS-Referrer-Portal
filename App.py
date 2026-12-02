@@ -476,7 +476,7 @@ def users():
         LEFT JOIN users u
             ON a.user_id = u.user_id
             ORDER BY a.created_at DESC
-            LIMIT 100
+            LIMIT 20
             """)
     audit_entries = cursor.fetchall()
     
@@ -644,6 +644,7 @@ def create_user():
 
 
 if __name__ == "__main__":
+   #debugging
     app.run(debug=True)
 
 
