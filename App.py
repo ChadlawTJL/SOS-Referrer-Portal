@@ -650,6 +650,40 @@ def logout():
     session.clear()
     return redirect(url_for("login"))
 
+#change logged in user password
+@app.route("/change_password", methods=["GET", "POST"])
+def change_password():
+    user_id = session.get("user_id")
+    if user_id is None:
+        return redirect(url_for("login"))
+
+
+    if request.method == "GET":
+        return render_template("change_password.html")
+    conn = get_db_connection()
+    cur = conn.cursor()
+
+    if request.method == "POST":
+        password = request.form["password"]
+
+        #if new password was entered - hashing
+        if password:
+            password_hash = generate_password_hash(password)
+        
+        cur.execute(
+            """
+            UPDATE users
+            SET password_hash = %s
+            WHERE user_id = %s
+            """,
+            (password_hash,user_id)
+        )
+
+        conn.commit()
+        cur.close()
+        conn.close()
+    write_audit_log(user_id=user_id, action="CHANGE_PASSWORD")
+    return redirect(url_for("dashboard"))
 
 
 if __name__ == "__main__":

@@ -5,9 +5,15 @@
 </head>
 
 <body class="matters-page">
+    <div class="account-actions">
+    <a href="{{ url_for('change_password') }}" class="back-button">
+        Change password
+    </a>
+
     <form class="logout-form" method="post" action="{{ url_for('logout') }}">
-    <button type="submit" class="back-button">Log out</button>
-</form>
+        <button type="submit" class="back-button">Log out</button>
+    </form>
+</div>
 
     <div class="matters-container">
         <!--if admin show every matter, if noyt, just show matters associated to the session organisation-->

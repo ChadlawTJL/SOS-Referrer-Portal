@@ -944,18 +944,18 @@ view-matter-page {
     background-color: #dddddd;
 }
 
-/*Log out button*/
-.logout-form {
+/*Log out button & Change Password (account actions)*/
+.account-actions {
     position: fixed;
     top: 16px;
     right: 16px;
     z-index: 1000;
+    display: flex;
+    align-items: center;
+    gap: 8px;
 }
 
-.logout-form .back-button {
+.account-actions .back-button {
     margin: 0;
-    border: none;
-    cursor: pointer;
-    background-color: red;
 }
 

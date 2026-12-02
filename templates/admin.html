@@ -5,9 +5,15 @@
 </head>
 
 <body>
-<form class="logout-form" method="post" action="{{ url_for('logout') }}">
-    <button type="submit" class="back-button">Log out</button>
-</form>
+<div class="account-actions">
+    <a href="{{ url_for('change_password') }}" class="back-button">
+        Change password
+    </a>
+
+    <form class="logout-form" method="post" action="{{ url_for('logout') }}">
+        <button type="submit" class="back-button">Log out</button>
+    </form>
+</div>
 
 <main class="admin-page">
     <br><br>
