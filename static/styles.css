@@ -944,3 +944,17 @@ view-matter-page {
     background-color: #dddddd;
 }
 
+/*Log out button*/
+.logout-form {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    z-index: 1000;
+}
+
+.logout-form .back-button {
+    margin: 0;
+    border: none;
+    cursor: pointer;
+}
+

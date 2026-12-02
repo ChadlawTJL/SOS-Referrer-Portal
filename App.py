@@ -642,6 +642,13 @@ def create_user():
     )
 
 
+#Sign out  function 
+@app.post("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+
 
 if __name__ == "__main__":
    #debugging

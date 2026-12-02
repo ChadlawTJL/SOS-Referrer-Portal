@@ -5,6 +5,9 @@
 </head>
 
 <body class="matters-page">
+    <form class="logout-form" method="post" action="{{ url_for('logout') }}">
+    <button type="submit" class="back-button">Log out</button>
+</form>
 
     <div class="matters-container">
         <!--if admin show every matter, if noyt, just show matters associated to the session organisation-->
