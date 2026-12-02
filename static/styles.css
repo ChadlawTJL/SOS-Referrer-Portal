@@ -686,6 +686,10 @@ view-matter-page {
     font-size: 25px;
 }
 
+.matter-detail__reference {
+    color: red;
+}
+
 .matter-status {
     display: inline-flex;
     align-items: center;
