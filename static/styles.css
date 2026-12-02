@@ -662,7 +662,6 @@ view-matter-page {
 
 .matter-header__details {
     min-width: 0;
-    color: red;
 }
 
 .matter-header__label {
@@ -676,7 +675,7 @@ view-matter-page {
 
 .matter-header h1 {
     margin: 0;
-    color: #1f2937;
+    color: red;
     font-size: 30px;
     font-weight: 700;
 }
