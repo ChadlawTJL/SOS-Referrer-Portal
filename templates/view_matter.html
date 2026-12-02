@@ -13,6 +13,12 @@
 </head>
 
 <body class="view-matter-page">
+    <div class="account-actions">
+    <form class="logout-form" method="post" action="{{ url_for('logout') }}">
+    <button type="submit" class="back-button">Log out</button>
+    </form>
+    </div>
+
 
     <main class="matter-page">
 
@@ -333,8 +339,7 @@
         </div>
 
     </main>
-    <form class="logout-form" method="post" action="{{ url_for('logout') }}">
-    <button type="submit" class="back-button">Log out</button>
+    
 </form>
 
 </body>
