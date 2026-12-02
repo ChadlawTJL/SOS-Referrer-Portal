@@ -955,6 +955,7 @@ view-matter-page {
 .logout-form .back-button {
     margin: 0;
     border: none;
+    color: red;
     cursor: pointer;
 }
 
