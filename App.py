@@ -463,7 +463,7 @@ def users():
         ORDER BY email;
     """)
     users=cursor.fetchall()
-# Audit log - limit to 100 records
+# Audit log - limit to 20 records
     cursor.execute("""
         SELECT
             a.audit_id,
