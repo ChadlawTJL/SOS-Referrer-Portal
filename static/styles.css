@@ -219,11 +219,14 @@ body {background-image:
     border-bottom: 2px solid #ddd;
 }
 
+.admin-page .admin-section h2 {
+    color: white;
+}
 
 .admin-header h2 {
     font-size: 30px;
     margin: 0;
-    color: #c2b9b9;
+    color: white;
 }
 
 
