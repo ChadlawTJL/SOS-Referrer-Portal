@@ -455,11 +455,13 @@ def users():
 
     cursor.execute("""
         SELECT
-            user_id,
-            email,
-            is_admin,
-            organisation_id
-        FROM users
+            u.user_id,
+            u.email,
+            u.is_admin,
+            o.organisation_name
+        FROM users u
+        LEFT JOIN organisations o
+            On u.organisation_id=o.organisation_id
         ORDER BY email;
     """)
     users=cursor.fetchall()
