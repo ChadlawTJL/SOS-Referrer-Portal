@@ -950,12 +950,12 @@ view-matter-page {
     top: 16px;
     right: 16px;
     z-index: 1000;
-    color: red;
 }
 
 .logout-form .back-button {
     margin: 0;
     border: none;
     cursor: pointer;
+    background-color: red;
 }
 
