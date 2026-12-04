@@ -1,0 +1,1240 @@
+
+
+========================================
+FILE: C:\Users\Thomas.Leech\Documents\Uni\Year 3-Coding\Major Project\SOS Referrer Portal\services\__init__.py
+========================================
+
+
+========================================
+FILE: C:\Users\Thomas.Leech\Documents\Uni\Year 3-Coding\Major Project\SOS Referrer Portal\services\password hashing.py
+========================================
+from werkzeug.security import generate_password_hash
+
+test_password = "Test"
+password_hash = generate_password_hash(
+    test_password,
+    method="scrypt"
+)
+
+print(f"The Hashed password is: {password_hash}")
+
+
+========================================
+FILE: C:\Users\Thomas.Leech\Documents\Uni\Year 3-Coding\Major Project\SOS Referrer Portal\services\secret_key_generation.py
+========================================
+#API Key generation - To be then saved in .env
+import secrets
+print(secrets.token_urlsafe(32))
+
+
+========================================
+FILE: C:\Users\Thomas.Leech\Documents\Uni\Year 3-Coding\Major Project\SOS Referrer Portal\tests\__init__.py
+========================================
+
+
+========================================
+FILE: C:\Users\Thomas.Leech\Documents\Uni\Year 3-Coding\Major Project\SOS Referrer Portal\tests\conftest.py
+========================================
+import pytest
+
+from App import app as flask_app
+
+
+@pytest.fixture
+def app():
+    flask_app.config.update(
+        TESTING=True,
+        SECRET_KEY="test-only-secret"
+    )
+
+    yield flask_app
+
+
+@pytest.fixture
+def client(app):
+    return app.test_client()
+
+
+@pytest.fixture
+def logged_in_user(client):
+    """Creates a fake logged-in standard user session."""
+
+    with client.session_transaction() as session:
+        session["user_id"] = 999
+        session["is_admin"] = False
+        session["organisation_id"] = 999
+
+    return client
+
+
+@pytest.fixture
+def logged_in_admin(client):
+    """Creates a fake logged-in administrator session."""
+
+    with client.session_transaction() as session:
+        session["user_id"] = 998
+        session["is_admin"] = True
+        session["organisation_id"] = 999
+
+    return client
+
+
+========================================
+FILE: C:\Users\Thomas.Leech\Documents\Uni\Year 3-Coding\Major Project\SOS Referrer Portal\tests\database_connection_check.py
+========================================
+from database import get_db_connection
+
+#testing database connection, 
+def test_database_connection():
+    conn = get_db_connection()
+
+    assert conn is not None
+
+
+    conn.close()
+
+    ## Check which tables exist
+def prove_database_table():
+    conn = get_db_connection()
+
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute("""
+                SELECT table_schema, table_name
+                FROM information_schema.tables
+                WHERE table_type = 'BASE TABLE'
+                  AND table_schema NOT IN ('pg_catalog', 'information_schema')
+                  AND left(table_schema, 3) <> 'pg_'
+                ORDER BY table_schema, table_name;
+            """)
+
+            tables = cursor.fetchall()
+
+        if tables:
+            print("Tables visible to this database user:")
+            for schema, table in tables:
+                print(f"  {schema}.{table}")
+        else:
+            print("No tables found. Check that the migrations have been run.")
+
+    finally:
+        conn.close()
+
+if __name__ == "__main__":
+    test_database_connection()
+    prove_database_table()
+
+
+========================================
+FILE: C:\Users\Thomas.Leech\Documents\Uni\Year 3-Coding\Major Project\SOS Referrer Portal\tests\test_admin.py
+========================================
+def test_admin_requires_login(client):
+
+    response = client.get("/admin")
+
+    assert response.status_code == 302
+    assert "/login" in response.headers["Location"]
+
+
+def test_standard_user_cannot_access_admin(logged_in_user):
+
+    response = logged_in_user.get("/admin")
+#302 is a redirect - so route exists but user doesnt have access
+    assert response.status_code == 302
+
+
+def test_admin_session_identified_as_admin(logged_in_admin):
+
+    with logged_in_admin.session_transaction() as session:
+
+        assert session["is_admin"] is True
+
+
+========================================
+FILE: C:\Users\Thomas.Leech\Documents\Uni\Year 3-Coding\Major Project\SOS Referrer Portal\tests\test_authentication.py
+========================================
+#test login authetication
+def test_dashboard_requires_login(client):
+
+    response = client.get("/")
+
+    assert response.status_code == 302
+    #if user isnt logged in, get redirected to login
+    assert "/login" in response.headers["Location"]
+
+
+def test_dashboard_access_when_logged_in(logged_in_user):
+
+    response = logged_in_user.get("/")
+
+    assert response.status_code == 200
+
+
+========================================
+FILE: C:\Users\Thomas.Leech\Documents\Uni\Year 3-Coding\Major Project\SOS Referrer Portal\App.py
+========================================
+import os
+#flask modules
+from flask import Flask, render_template, request, redirect, url_for, session, jsonify
+#password hashing
+from werkzeug.security import check_password_hash, generate_password_hash
+#load in env
+from dotenv import load_dotenv
+#database connection
+from database import get_db_connection
+#loading the SOS integration functions
+from sos_integration import process_sos_matter
+#allows the use of field names instead of indexing
+from psycopg.rows import dict_row
+
+
+load_dotenv()
+app = Flask(__name__)
+app.secret_key=os.getenv("SECRET_KEY")
+
+#route to the dashboard
+@app.route("/")
+def dashboard():
+    # User hasn't logged in
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    return render_template(
+        "dashboard.html",
+        role=session["is_admin"]
+    )
+
+#Writing an audit log entry
+def write_audit_log(user_id, action, sos_matter_id=None, details=None):
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    INSERT INTO audit_log (
+                        user_id,
+                        sos_matter_id,
+                        action,
+                        details
+                    )
+                    VALUES (%s, %s, %s, %s)
+                """, (
+                    user_id,
+                    sos_matter_id,
+                    action,
+                    details
+                ))
+
+            conn.commit()
+
+    except Exception as e:
+        print(f"Audit log error: {e}")
+
+
+#Login page 
+@app.route("/login", methods=["GET", "POST"])
+def login():
+# If the user submits the login form
+    if request.method == "POST":
+
+        email = request.form["email"]
+        password = request.form["password"]
+
+        # Connect to the database
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        # Find the user using their email address
+        cursor.execute("""
+            SELECT
+                user_id,
+                email,
+                password_hash,
+                is_admin,
+                organisation_id
+            FROM users
+            WHERE email = %s
+        """, (email,))
+
+        user = cursor.fetchone()
+
+        cursor.close()
+        conn.close()
+
+        # Check user exists and password matches stored hash
+        if user and check_password_hash(user[2], password):
+
+            # Save logged-in user's information in the session
+            session["user_id"] = user[0]
+            session["email"] = user[1]
+            session["is_admin"] = user[3]
+            session["organisation_id"] = user[4]
+
+            # Audit log - login
+            write_audit_log(
+                user_id=user[0],
+                action="LOGIN",
+                details="User logged in successfully"
+            )
+
+            return redirect(url_for("dashboard"))
+
+        # Incorrect login details
+        return render_template(
+            "login.html",
+            error="Invalid email address or password."
+        )
+
+    # GET request - show login page
+    return render_template("login.html")
+    
+
+#route to the matters screen, then the code to pull through the matters from the database
+@app.route("/matters")
+def matters():
+
+    # Check user is logged in
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    conn = get_db_connection()
+    cur = conn.cursor()
+
+    # Admin can see all matters (including joins between two tables)
+    if session.get("is_admin"):
+        cur.execute("""
+            SELECT
+                m.sos_matter_id,
+                m.matter_ref,
+                m.client_name,
+                m.matter_type,
+                m.status,
+                m.fee_earner,
+                o.organisation_name
+            FROM matters m
+            JOIN organisations o
+                ON m.organisation_id = o.organisation_id
+            ORDER BY m.matter_ref
+        """)
+
+    # Normal users only see their organisation's matters (including joins between two tables)
+    else:
+        cur.execute("""
+            SELECT
+                m.sos_matter_id,
+                m.matter_ref,
+                m.client_name,
+                m.matter_type,
+                m.status,
+                m.fee_earner,
+                o.organisation_name
+            FROM matters m
+            JOIN organisations o
+                ON m.organisation_id = o.organisation_id
+            WHERE m.organisation_id = %s
+            ORDER BY m.matter_ref
+        """, (session["organisation_id"],))
+
+    matters = cur.fetchall()
+
+    cur.close()
+    conn.close()
+
+    matter_types = {
+    "1501": "Sale",
+    "1502": "Purchase",
+    "1503": "Remortgage",
+    "1504": "Transfer of Equity"
+    }
+
+
+    write_audit_log(
+                    user_id=session["user_id"],
+                    action="VIEW_ALL_MATTER",
+                    details="User viewed matter details"
+                    )
+
+    return render_template(
+        "matters.html",
+        matters=matters,
+        matter_types=matter_types
+    )
+
+
+#View individual matter 
+@app.route("/matter/<string:matter_ref>")
+def view_matter(matter_ref):
+
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    conn = None
+
+    try:
+        conn = get_db_connection()
+        #Converts result into python dictonary so we can use names instead of index
+        with conn.cursor(row_factory=dict_row) as cur:
+
+            
+            # Getting the matter details
+            
+
+            if session.get("is_admin"):
+
+                cur.execute(
+                    """
+                    SELECT
+                        sos_matter_id,
+                        matter_ref,
+                        organisation_id,
+                        matter_type,
+                        status,
+                        client_name,
+                        property_address,
+                        fee_earner,
+                        opened_date,
+                        last_updated
+                    FROM matters
+                    WHERE matter_ref = %s
+                    """,
+                    (matter_ref,)
+                )
+
+            else:
+
+                cur.execute(
+                    """
+                    SELECT
+                        sos_matter_id,
+                        matter_ref,
+                        organisation_id,
+                        matter_type,
+                        status,
+                        client_name,
+                        property_address,
+                        fee_earner,
+                        opened_date,
+                        last_updated
+                    FROM matters
+                    WHERE matter_ref = %s
+                    AND organisation_id = %s
+                    """,
+                    (
+                        matter_ref,
+                        session["organisation_id"]
+                    )
+                )
+
+            matter = cur.fetchone()
+
+            if matter is None:
+                return "Matter not found", 404
+
+
+            
+            # Convert SOS code to plain text
+            
+
+            matter_types = {
+                "1501": "Sale",
+                "1502": "Purchase",
+                "1503": "Remortgage",
+                "1504": "Transfer of Equity"
+            }
+
+            matter_type_name = matter_types.get(
+                str(matter["matter_type"]),
+                str(matter["matter_type"])
+            )
+
+
+            
+            # Get milestones for matter type
+            
+            cur.execute(
+                """
+                SELECT
+                    md.milestone_definition_id,
+                    md.milestone_code,
+                    md.milestone_name,
+                    md.display_order,
+                    mm.matter_milestone_id,
+                    mm.milestone_date,
+
+                    CASE
+                        WHEN mm.matter_milestone_id IS NOT NULL
+                        THEN TRUE
+                        ELSE FALSE
+                    END AS is_completed
+
+                FROM milestone_definitions md
+
+                LEFT JOIN matter_milestones mm
+                    ON mm.milestone_definition_id =
+                       md.milestone_definition_id
+                    AND mm.sos_matter_id = %s
+
+                WHERE md.matter_type = %s
+                AND md.is_active = TRUE
+
+                ORDER BY md.display_order
+                """,
+                (
+                    matter["sos_matter_id"],
+                    matter_type_name
+                )
+            )
+
+            milestones = cur.fetchall()
+
+
+        
+        # Progress Calculations
+        
+
+        completed_count = sum(
+            1
+            for milestone in milestones
+            if milestone["is_completed"]
+        )
+
+        total_count = len(milestones)
+
+        if total_count > 0:
+
+            progress_percentage = round(
+                (completed_count / total_count) * 100
+            )
+
+        else:
+
+            progress_percentage = 0
+
+           
+         # Audit log - individual matter
+            write_audit_log(
+                user_id=session["user_id"],
+                action="VIEW_MATTER",
+                sos_matter_id=matter["sos_matter_id"],
+                details=f"User viewed matter {matter['matter_ref']}"
+            )       
+                                    
+            
+                        
+        # Loading page
+        
+
+        return render_template(
+            "view_matter.html",
+            matter=matter,
+            matter_type_name=matter_type_name,
+            milestones=milestones,
+            completed_count=completed_count,
+            total_count=total_count,
+            progress_percentage=progress_percentage
+        )
+
+
+    except Exception as e:
+
+        print(
+            f"Error loading matter {matter_ref}: {e}"
+        )
+
+        return (
+            f"Error loading matter {matter_ref}: {str(e)}",
+            500
+        )
+
+    finally:
+
+        if conn:
+            conn.close()
+# API route used by SOS to create/update matters
+@app.route("/api/matters", methods=["POST"])
+def receive_matter():
+
+    conn = None
+
+    try:
+        #check api key
+        auth_header = request.headers.get("Authorization")
+
+        expected_key = os.getenv("SOS_API_KEY")
+
+        if not auth_header or auth_header != f"Bearer {expected_key}":
+            return jsonify({
+                "success": False,
+                "error": "Unauthorised"
+            }), 401
+
+        # Get JSON sent by SOS
+        data = request.get_json()
+
+        if not data:
+            return jsonify({
+                "success": False,
+                "error": "No JSON data received"
+            }), 400
+
+        # Connect to database
+        conn = get_db_connection()
+
+        # Pass the SOS data to sos_integration.py
+        result = process_sos_matter(conn, data)
+
+        # Send success response back to SOS
+        return jsonify({
+            "success": True,
+            "action": result["action"],
+            "sosMatterId": result["sosMatterId"]
+        }), 200
+#catching error - data error
+    except ValueError as e:
+
+        return jsonify({
+            "success": False,
+            "error": str(e)
+        }), 400
+#catching error - server/database error
+    except Exception as e:
+
+        if conn:
+            conn.rollback()
+
+        return jsonify({
+            "success": False,
+            "error": str(e)
+        }), 500
+
+    finally:
+
+        if conn:
+            conn.close()
+
+            
+#Admin page
+@app.route("/admin")
+def users():
+
+    #user must be logged in
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    #user must be an administrator
+    if not session.get("is_admin"):
+        return redirect(url_for("dashboard"))
+
+    #return table of users
+    conn=get_db_connection()
+    cursor=conn.cursor()
+
+    cursor.execute("""
+        SELECT
+            u.user_id,
+            u.email,
+            u.is_admin,
+            o.organisation_name
+        FROM users u
+        LEFT JOIN organisations o
+            On u.organisation_id=o.organisation_id
+        ORDER BY email;
+    """)
+    users=cursor.fetchall()
+# Audit log - limit to 20 records
+    cursor.execute("""
+        SELECT
+            a.audit_id,
+            a.created_at,
+            a.action,
+            a.sos_matter_id,
+            a.details,
+            u.email
+        FROM audit_log a
+        LEFT JOIN users u
+            ON a.user_id = u.user_id
+            ORDER BY a.created_at DESC
+            LIMIT 20
+            """)
+    audit_entries = cursor.fetchall()
+    
+
+    cursor.close()
+    conn.close()
+
+    write_audit_log(
+                    user_id=session["user_id"],
+                    action="VIEW_ADMIN_PAGE",
+                    details="User accessed admin page"
+                    )
+    
+
+    return render_template("admin.html",users=users,audit_entries=audit_entries)
+
+
+#edit user
+@app.route("/edit_user/<int:user_id>", methods=["GET", "POST"])
+def edit_user(user_id):
+
+    if not session.get("is_admin"):
+        return redirect(url_for("dashboard"))
+
+    conn = get_db_connection()
+    cur = conn.cursor()
+
+    if request.method == "POST":
+        email = request.form["email"]
+        password = request.form["password"]
+        organisation_id = request.form["organisation_id"]
+        is_admin = "is_admin" in request.form
+        #organisation selected validation
+        if not organisation_id:
+            return "Please select an organisation", 400
+
+        #if new password was entered - hashing
+        if password:
+            password_hash = generate_password_hash(password)
+        
+        cur.execute(
+            """
+            UPDATE users
+            SET email = %s,
+                password_hash = %s,
+                organisation_id = %s,
+                is_admin = %s
+            WHERE user_id = %s
+            """,
+            (email,password_hash, organisation_id, is_admin, user_id)
+        )
+
+        conn.commit()
+        cur.close()
+        conn.close()
+
+        return redirect(url_for("users"))
+
+    # Get the user being edited
+    cur.execute(
+        "SELECT * FROM users WHERE user_id = %s",
+        (user_id,)
+    )
+
+    user = cur.fetchone()
+
+    # Get all organisations for the dropdown
+    cur.execute(
+        "SELECT organisation_id, organisation_name FROM organisations ORDER BY organisation_name"
+    )
+
+    organisations = cur.fetchall()
+
+    cur.close()
+    conn.close()
+
+    return render_template(
+        "edit_user.html",
+        user=user,
+        organisations=organisations
+    )
+
+
+# Delete user
+@app.route("/delete_user/<int:user_id>", methods=["POST"])
+def delete_user(user_id):
+
+    conn = get_db_connection()
+    cur = conn.cursor()
+
+    cur.execute(
+        'DELETE FROM users WHERE user_id = %s',
+        (user_id,)
+    )
+
+    conn.commit()
+
+    cur.close()
+    conn.close()
+
+    return redirect(url_for("users"))
+
+
+#create user from admin page
+@app.route("/create_user", methods=["GET", "POST"])
+def create_user():
+
+    # Make sure user is logged in and is an admin
+    if "user_id" not in session or not session.get("is_admin"):
+        return redirect(url_for("login"))
+
+    conn = get_db_connection()
+    cur = conn.cursor()
+
+    # Get organisations for the dropdown
+    cur.execute("""
+        SELECT organisation_id, organisation_name
+        FROM organisations
+        ORDER BY organisation_name
+    """)
+
+    organisations = cur.fetchall()
+
+    if request.method == "POST":
+        email = request.form["email"]
+        password = request.form["password"]
+        organisation_id = request.form.get("organisation_id") or None
+
+        # Checkbox only appears in the form data when ticked
+        is_admin = "is_admin" in request.form
+
+        #hashing the password
+        password_hash = generate_password_hash(password)
+        #pushing the details into the database
+        cur.execute("""
+            INSERT INTO users (
+                email,
+                password_hash,
+                organisation_id,
+                is_admin
+            )
+            VALUES (%s, %s, %s, %s)
+        """, (
+            email,
+            password_hash,
+            organisation_id,
+            is_admin
+        ))
+
+        conn.commit()
+
+        cur.close()
+        conn.close()
+
+        return redirect(url_for("users"))
+
+    cur.close()
+    conn.close()
+
+    return render_template(
+        "create_user.html",
+        organisations=organisations
+    )
+
+
+#Sign out  function 
+@app.post("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+#change logged in user password
+@app.route("/change_password", methods=["GET", "POST"])
+def change_password():
+    user_id = session.get("user_id")
+    if user_id is None:
+        return redirect(url_for("login"))
+
+
+    if request.method == "GET":
+        return render_template("change_password.html")
+    conn = get_db_connection()
+    cur = conn.cursor()
+
+    if request.method == "POST":
+        password = request.form["password"]
+
+        #if new password was entered - hashing
+        if password:
+            password_hash = generate_password_hash(password)
+        
+        cur.execute(
+            """
+            UPDATE users
+            SET password_hash = %s
+            WHERE user_id = %s
+            """,
+            (password_hash,user_id)
+        )
+
+        conn.commit()
+        cur.close()
+        conn.close()
+    write_audit_log(user_id=user_id, action="CHANGE_PASSWORD")
+    return redirect(url_for("dashboard"))
+
+
+if __name__ == "__main__":
+   #debugging
+    app.run(debug=True)
+
+
+
+
+
+========================================
+FILE: C:\Users\Thomas.Leech\Documents\Uni\Year 3-Coding\Major Project\SOS Referrer Portal\Config.py
+========================================
+
+
+========================================
+FILE: C:\Users\Thomas.Leech\Documents\Uni\Year 3-Coding\Major Project\SOS Referrer Portal\database.py
+========================================
+import os
+#psycopg is needed to connect and use postgresql database 
+import psycopg
+#this will return the results as a dictornary which should be easier to read
+from psycopg.rows import dict_row
+from dotenv import load_dotenv
+
+#connects to the env file to look for the connection details
+
+load_dotenv()
+
+def get_db_connection():
+    return psycopg.connect(os.getenv("DATABASE_URL"))
+
+
+========================================
+FILE: C:\Users\Thomas.Leech\Documents\Uni\Year 3-Coding\Major Project\SOS Referrer Portal\sos_integration.py
+========================================
+# Import date and time
+from datetime import datetime, date
+
+
+# Matter type codes from SOS
+MATTER_TYPES = {
+    "1501": "Sale",
+    "1502": "Purchase",
+    "1503": "Remortgage",
+    "1504": "Transfer of Equity"
+}
+
+
+# Maps the JSON fields received from SOS to the milestone codes
+# in milestone_definitions
+MILESTONE_JSON_FIELDS = {
+    "idCompleted": "ID_COMPLETED",
+    "clientCareIssued": "CLIENT_CARE_ISSUED",
+    "initialDocumentsReceived": "INITIAL_DOCUMENTS_RECEIVED",
+
+    "searchesOrdered": "SEARCHES_ORDERED",
+    "contractPackSent": "CONTRACT_PACK_SENT",
+    "officeCopiesObtained": "OFFICE_COPIES_OBTAINED",
+
+    "mortgageOffer": "MORTGAGE_OFFER",
+    "initialRedemptionStatement": "INITIAL_REDEMPTION_STATEMENT",
+
+    "exchangeDate": "EXCHANGE_DATE",
+    "notice": "NOTICE",
+    "transferProduced": "TRANSFER_PRODUCED",
+
+    "completionDate": "COMPLETION_DATE"
+}
+
+
+def parse_sos_date(value):
+    # Convert SOS date to Python date
+
+    if value is None:
+        return None
+
+    if isinstance(value, datetime):
+        return value.date()
+
+    if isinstance(value, date):
+        return value
+
+    value = str(value).strip()
+
+    # Defining empty requests
+    empty_values = {
+        "",
+        "none",
+        "null",
+        "0",
+        "00/00/0000"
+    }
+
+    if value.lower() in empty_values:
+        return None
+
+    supported_formats = (
+        "%Y-%m-%d",
+        "%d/%m/%Y",
+        "%d-%m-%Y",
+        "%Y-%m-%d %H:%M:%S",
+        "%d/%m/%Y %H:%M:%S"
+    )
+
+    for date_format in supported_formats:
+
+        try:
+            return datetime.strptime(
+                value,
+                date_format
+            ).date()
+
+        except ValueError:
+            continue
+
+    raise ValueError(
+        f"Unsupported SOS date format: {value}"
+    )
+
+
+def process_milestones(
+    cur,
+    sos_matter_id,
+    matter_type_name,
+    data
+):
+    # Process milestone dates received from SOS
+
+    for json_field, milestone_code in MILESTONE_JSON_FIELDS.items():
+
+        # Skip fields which are not present in the JSON request
+        if json_field not in data:
+            continue
+
+        # Find the matching milestone definition using both
+        # the matter type and milestone code
+        cur.execute("""
+            SELECT milestone_definition_id
+            FROM milestone_definitions
+            WHERE matter_type = %s
+              AND milestone_code = %s
+              AND is_active = TRUE
+        """, (
+            matter_type_name,
+            milestone_code
+        ))
+
+        milestone_definition = cur.fetchone()
+
+        # The milestone may apply to a different matter type
+        if not milestone_definition:
+            continue
+
+        milestone_definition_id = milestone_definition[0]
+
+        # Convert the SOS milestone value into a Python date
+        milestone_date = parse_sos_date(
+            data.get(json_field)
+        )
+
+        # If the date has been removed from SOS,
+        # remove the completed milestone from the portal
+        if milestone_date is None:
+
+            cur.execute("""
+                DELETE FROM matter_milestones
+                WHERE sos_matter_id = %s
+                  AND milestone_definition_id = %s
+            """, (
+                sos_matter_id,
+                milestone_definition_id
+            ))
+
+            continue
+
+        # Insert the milestone or update its existing date
+        cur.execute("""
+            INSERT INTO matter_milestones (
+                sos_matter_id,
+                milestone_definition_id,
+                milestone_date
+            )
+            VALUES (%s, %s, %s)
+
+            ON CONFLICT (
+                sos_matter_id,
+                milestone_definition_id
+            )
+
+            DO UPDATE SET
+                milestone_date = EXCLUDED.milestone_date
+        """, (
+            sos_matter_id,
+            milestone_definition_id,
+            milestone_date
+        ))
+
+
+def process_sos_matter(conn, data):
+
+    cur = None
+
+    try:
+        # Validate required fields
+        sos_matter_id = data.get("sosMatterId")
+
+        if not sos_matter_id:
+            raise ValueError("sosMatterId is required")
+
+        # Extract matter-level SOS data
+        status = data.get("matterStatus")
+        matter_type = str(
+            data.get("mattertype", "")
+        ).strip()
+
+        client_name = data.get("clientname")
+        property_address = data.get("propertyaddress")
+
+        opened_date = parse_sos_date(
+            data.get("matterOpenedDate")
+        )
+
+        fee_earner = data.get("feeEarner")
+
+        last_updated = parse_sos_date(
+            data.get("lastUpdated")
+        )
+
+        # Convert the SOS matter type code to its portal name
+        matter_type_name = MATTER_TYPES.get(
+            matter_type
+        )
+
+        if not matter_type_name:
+            raise ValueError(
+                f"Unsupported matter type: {matter_type}"
+            )
+
+        # Get SOS referrer organisation reference
+        org_ref = str(
+            data.get("orgref", "")
+        ).strip()
+
+        if not org_ref:
+            raise ValueError("orgref is required")
+
+        # Check whether organisation exists in portal database
+        cur = conn.cursor()
+
+        cur.execute("""
+            SELECT organisation_id
+            FROM organisations
+            WHERE sos_referrer_id = %s
+        """, (org_ref,))
+
+        organisation = cur.fetchone()
+
+        if not organisation:
+            raise ValueError(
+                "No organisation found for SOS referrer "
+                "reference: {}".format(org_ref)
+            )
+
+        # Get portal organisation ID
+        organisation_id = organisation[0]
+
+        # Check whether matter already exists
+        cur.execute("""
+            SELECT sos_matter_id
+            FROM matters
+            WHERE sos_matter_id = %s
+        """, (sos_matter_id,))
+
+        existing_matter = cur.fetchone()
+
+
+        # UPDATE EXISTING MATTER
+
+        if existing_matter:
+
+            cur.execute("""
+                UPDATE matters
+                SET
+                    organisation_id = %s,
+                    client_name = %s,
+                    property_address = %s,
+                    matter_type = %s,
+                    status = %s,
+                    opened_date = %s,
+                    fee_earner = %s,
+                    last_updated = %s
+                WHERE sos_matter_id = %s
+            """, (
+                organisation_id,
+                client_name,
+                property_address,
+                matter_type,
+                status,
+                opened_date,
+                fee_earner,
+                last_updated,
+                sos_matter_id
+            ))
+
+            action = "updated"
+
+
+        # INSERT NEW MATTER
+
+        else:
+
+            cur.execute("""
+                INSERT INTO matters (
+                    sos_matter_id,
+                    matter_ref,
+                    organisation_id,
+                    client_name,
+                    property_address,
+                    matter_type,
+                    status,
+                    opened_date,
+                    fee_earner,
+                    last_updated
+                )
+                VALUES (
+                    %s,
+                    %s,
+                    %s,
+                    %s,
+                    %s,
+                    %s,
+                    %s,
+                    %s,
+                    %s,
+                    %s
+                )
+            """, (
+                sos_matter_id,
+                sos_matter_id,
+                organisation_id,
+                client_name,
+                property_address,
+                matter_type,
+                status,
+                opened_date,
+                fee_earner,
+                last_updated
+            ))
+
+            action = "created"
+
+
+        # Create, update or remove the matter milestones
+        process_milestones(
+            cur=cur,
+            sos_matter_id=sos_matter_id,
+            matter_type_name=matter_type_name,
+            data=data
+        )
+
+        # Commit the matter and milestone changes together
+        conn.commit()
+
+        return {
+            "action": action,
+            "sosMatterId": sos_matter_id
+        }
+
+    except Exception:
+
+        # Roll back the matter and milestone changes if anything fails
+        conn.rollback()
+        raise
+
+    finally:
+
+        if cur:
+            cur.close()

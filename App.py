@@ -565,7 +565,9 @@ def edit_user(user_id):
 # Delete user
 @app.route("/delete_user/<int:user_id>", methods=["POST"])
 def delete_user(user_id):
-
+    if not session.get("is_admin"):
+        return redirect(url_for("dashboard"))
+    
     conn = get_db_connection()
     cur = conn.cursor()
 
